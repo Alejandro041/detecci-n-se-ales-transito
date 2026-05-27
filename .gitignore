@@ -1,0 +1,37 @@
+# === SCRIPTS DE DESARROLLO (no necesarios para el usuario) ===
+calibrar_proximidad.py
+rechazar.py
+renombrar.py
+validar.py
+ver_progreso.py
+comandos.txt
+
+# === MODELO BASE DE YOLO (se descarga automáticamente) ===
+yolov8s.pt
+
+# === RESULTADOS DE ENTRENAMIENTO (pesados) ===
+runs/
+resultados_prueba/
+
+# === DATASET (imágenes de entrenamiento, no van en el repo) ===
+ceda el paso/
+disco pare/
+lomo de toro/
+no vir der/
+no virar izq/
+paso peatonal/
+prohibido estacionar/
+prueba fotos y videos/
+My-First-Project-*/
+
+# === ARCHIVOS INTERNOS ===
+rutas_no_enumeradas.json
+
+# === PYTHON ===
+__pycache__/
+*.pyc
+*.pyo
+.env
+
+# === VIDEOS GENERADOS ===
+*_detectado.mp4

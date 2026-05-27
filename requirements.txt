@@ -1,0 +1,6 @@
+PySimpleGUI==6.0.0
+opencv-python==4.13.0.86
+numpy==2.2.6
+ultralytics==8.4.30
+pygame==2.6.1
+gTTS==2.5.4
