@@ -79,7 +79,7 @@ def frame_a_bytes(frame):
     y0 = (DISPLAY_H - fh) // 2
     x0 = (DISPLAY_W - fw) // 2
     canvas[y0:y0+fh, x0:x0+fw] = frame
-    _, buf = cv2.imencode('.png', canvas)
+    _, buf = cv2.imencode('.png', canvas, [cv2.IMWRITE_PNG_COMPRESSION, 1])
     return buf.tobytes()
 
 def placeholder_bytes(texto="Selecciona una fuente de video"):
@@ -109,6 +109,7 @@ class Estado:
         self.es_camara       = True
         self.conf_vis        = 0.60
         self.conf_audio      = 0.80
+        self._t_ultimo_frame = 0.0
 
 estado = Estado()
 
@@ -251,6 +252,8 @@ panel_der = [
         sg.Button('⏪ −10s', key='-ATRAS-',    disabled=True, size=(8, 1)),
         sg.Button('⏸  Pausa', key='-PAUSA-',    disabled=True, size=(10, 1)),
         sg.Button('⏩ +10s', key='-ADELANTE-', disabled=True, size=(8, 1)),
+        sg.Button('🔁 Repetir', key='-REPETIR-', disabled=True, size=(10, 1),
+                  button_color=('white', '#555555')),
     ],
     [sg.Slider((0, 1000), default_value=0, orientation='h',
                size=(66, 15), key='-SEEK-', enable_events=True,
@@ -373,8 +376,9 @@ def iniciar_captura(fuente, es_camara):
     estado.es_camara    = es_camara
     estado.fps_video    = cap.get(cv2.CAP_PROP_FPS) or 30.0
     estado.total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) if not es_camara else 0
-    estado.corriendo    = True
-    estado.pausado      = False
+    estado.corriendo         = True
+    estado.pausado           = False
+    estado._t_ultimo_frame   = time.time()
 
     with estado.lock:
         estado.ultimas_boxes.clear()
@@ -396,7 +400,7 @@ def detener_todo():
 
 # ── Bucle principal ────────────────────────────────────────────────────────────
 while True:
-    event, values = window.read(timeout=30)
+    event, values = window.read(timeout=10)
 
     if event in (sg.WIN_CLOSED, None):
         break
@@ -447,7 +451,27 @@ while True:
         window['-STATUS-'].update(f'Estado: Reproduciendo  |  {os.path.basename(path)}')
 
     # ── Detener ────────────────────────────────────────────────────────────────
+    elif event == '-REPETIR-':
+        if estado.cap is not None:
+            with estado.lock:
+                estado.ultimas_boxes.clear()
+                estado.log_detecciones.clear()
+                estado.ultimo_frame = None   # fuerza al hilo nuevo a esperar frame fresco
+                estado.frame_size   = None
+            time.sleep(0.15)                 # deja que el hilo viejo termine su ciclo
+            estado.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            estado._t_ultimo_frame = time.time()
+            estado.corriendo = True
+            t_det = threading.Thread(target=hilo_deteccion, daemon=True)
+            t_det.start()
+            window['-LOG-'].update('— sin detección —')
+            window['-IMAGEN-'].update(data=PLACEHOLDER)
+            window['-REPETIR-'].update(disabled=True, button_color=('white', '#555555'))
+            window['-PAUSA-'].update(disabled=False, text='⏸  Pausa')
+            window['-STATUS-'].update('Estado: Reproduciendo')
+
     elif event == '-DETENER-':
+        window['-REPETIR-'].update(disabled=True, button_color=('white', '#555555'))
         detener_todo()
         window['-IMAGEN-'].update(data=PLACEHOLDER)
         window['-DETENER-'].update(disabled=True)
@@ -473,28 +497,47 @@ while True:
     elif event == '-ATRAS-' and not estado.es_camara and estado.cap:
         pos = max(0, int(estado.cap.get(cv2.CAP_PROP_POS_FRAMES)) - int(estado.fps_video * 10))
         estado.cap.set(cv2.CAP_PROP_POS_FRAMES, pos)
+        estado._t_ultimo_frame = time.time()
         window['-SEEK-'].update(value=pos)
 
     elif event == '-ADELANTE-' and not estado.es_camara and estado.cap:
         pos = min(estado.total_frames,
                   int(estado.cap.get(cv2.CAP_PROP_POS_FRAMES)) + int(estado.fps_video * 10))
         estado.cap.set(cv2.CAP_PROP_POS_FRAMES, pos)
+        estado._t_ultimo_frame = time.time()
         window['-SEEK-'].update(value=pos)
 
     elif event == '-SEEK-' and not estado.es_camara and estado.cap:
         estado.cap.set(cv2.CAP_PROP_POS_FRAMES, int(values['-SEEK-']))
+        estado._t_ultimo_frame = time.time()
 
     # ── Captura y display ──────────────────────────────────────────────────────
     if not estado.corriendo or estado.pausado or estado.cap is None:
         continue
 
+    # Control de velocidad: esperar si vamos rápido, saltar si vamos lento
+    if not estado.es_camara:
+        ahora    = time.time()
+        intervalo = 1.0 / estado.fps_video
+        elapsed  = ahora - estado._t_ultimo_frame
+
+        if elapsed < intervalo:
+            continue  # muy pronto para el siguiente frame, esperar
+
+        # saltar todos los frames acumulados (máx 8 para no congelar la UI)
+        frames_a_saltar = min(int(elapsed / intervalo) - 1, 8)
+        for _ in range(max(0, frames_a_saltar)):
+            if not estado.cap.grab():
+                break
+        estado._t_ultimo_frame = ahora
+
     ret, frame = estado.cap.read()
     if not ret:
         if not estado.es_camara:
             window['-STATUS-'].update('Estado: Video finalizado')
-            detener_todo()
-            window['-DETENER-'].update(disabled=True)
+            window['-REPETIR-'].update(disabled=False, button_color=('white', '#1d3557'))
             window['-PAUSA-'].update(disabled=True, text='⏸  Pausa')
+            estado.corriendo = False
         continue
 
     h, w = frame.shape[:2]
